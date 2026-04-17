@@ -1,0 +1,15 @@
+export const Colors = {
+  primary: '#1a1a2e',
+  accent: '#c9a96e',
+  accentLight: '#f0d9a8',
+  background: '#0f0f1a',
+  surface: '#16213e',
+  surfaceLight: '#1f2b4a',
+  text: '#ffffff',
+  textSecondary: '#a0a8c0',
+  textMuted: '#6b7399',
+  border: '#2a3558',
+  success: '#4caf50',
+  error: '#ef5350',
+  prayerPurple: '#7c3aed',
+};
