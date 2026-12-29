@@ -1,5 +1,7 @@
 # Search for rules that beat random
 
+The bot now trades the momentum rule below by default. It skips changes smaller than 1% of the balance, which made almost no difference (+10.4% a year instead of +10.5%).
+
 **Result:** one simple rule narrowly passed a test fixed in advance. It is not ICC. Treat it as the best candidate so far, not as proven.
 
 ## The rule: momentum, buys only

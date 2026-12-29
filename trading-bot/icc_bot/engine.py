@@ -1,5 +1,7 @@
 """Feeds candles to the strategies and the account in the right order.
 The backtest and the live paper bot both use this, so they behave the same way."""
+from itertools import groupby
+
 from .account import Account
 from .strategy import TIMEFRAMES, IccStrategy
 
@@ -13,16 +15,36 @@ def events(candles):
     return out
 
 
+def play(engine, evs, tradable=lambda market, tf: True):
+    """Feed events in order, and tell the engine when all candles of one moment are in."""
+    for t, group in groupby(evs, key=lambda e: e[0]):
+        trade = False
+        for _, _, m, tf, c in group:
+            ok = tradable(m, tf)
+            trade = trade or ok
+            engine.on_candle(m, tf, c, ok)
+        engine.end_of_time(t, trade)
+
+
 class Engine:
-    def __init__(self, cfg, account=None, log=None):
+    def __init__(self, cfg, saved=None, log=None):
         self.cfg = cfg
-        self.account = account or Account(cfg)
+        self.account = Account(cfg, saved)
+        self.charts = sorted({tf for p in cfg["chart_pairs"] for tf in p} | {"1h"}, key=TIMEFRAMES.get)
         self.log = log or (lambda time, text: None)
         self.strategies = {m: [IccStrategy(tuple(p), cfg["swing_bars"], cfg["require_trend"], cfg["allow_shorts"])
                                for p in cfg["chart_pairs"]] for m in cfg["markets"]}
 
     def exit_level(self, market, pair, side):
         return next(s for s in self.strategies[market] if s.pair == pair).exit_level(side)
+
+    def end_of_time(self, t, trade=True):
+        pass  # ICC acts on each candle by itself
+
+    def outputs(self):
+        """New rows for the CSV files, handed over once."""
+        rows, self.account.closed = self.account.closed, []
+        return {"trades.csv": rows}
 
     def on_candle(self, market, tf, c, trade=True):
         """trade=False only teaches the strategy the chart history."""

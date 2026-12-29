@@ -86,10 +86,10 @@ def _month(key):
     return rows
 
 
-def download(symbol, path):
-    """Full hourly history for one market, saved as a CSV file."""
+def download(symbol, path, interval="1h"):
+    """Full history for one market, saved as a CSV file."""
     def keys(kind, start=""):
-        prefix = f"data/spot/{kind}/klines/{symbol}/1h/{symbol}-1h-{start}"
+        prefix = f"data/spot/{kind}/klines/{symbol}/{interval}/{symbol}-{interval}-{start}"
         listing = _get(f"{ARCHIVE}?prefix={prefix}&max-keys=1000").decode()
         return [k for k in re.findall(r"<Key>([^<]+)</Key>", listing) if k.endswith(".zip")]
     months = keys("monthly")

@@ -1,19 +1,25 @@
+import io
 import json
 import math
 import random
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
-from icc_bot import data
+import bot as commands
+from icc_bot import data, settings
 from icc_bot.account import Account
-from icc_bot.engine import Engine, events
+from icc_bot.engine import Engine, events, play
+from icc_bot.momentum import MomentumEngine, volatility
 from icc_bot.paper import PaperBot
 from icc_bot.strategy import Candle, IccStrategy, Signal, Swings, mirror
 
-CFG = json.loads((Path(__file__).parent.parent / "config.json").read_text())
+CFG = settings.load("icc")
+MOM = settings.load("momentum")
 ONE = {**CFG, "markets": {"BTC": CFG["markets"]["BTC"]}}
 H = 3600
+D = 86400
 
 
 def walk(hours, seed, start=0, price=100.0, vol=0.012):
@@ -208,6 +214,158 @@ class PaperTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 bot.step()
             self.assertEqual(before, {p.name: p.read_bytes() for p in Path(d).rglob("*") if p.is_file()})
+
+
+def daily(n, seed):
+    """Random daily candles with long waves."""
+    return [c._replace(time=i * D) for i, c in enumerate(walk(n, seed, vol=0.03))]
+
+
+class MomentumTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = {**MOM, "max_drawdown_halt_pct": 100, "markets": {k: MOM["markets"][k] for k in ("BTC", "ETH")}}
+
+    def engine(self, books, **cfg):
+        e = MomentumEngine({**self.cfg, **cfg})
+        play(e, events({m: {"1d": cs} for m, cs in books.items()}))
+        return e
+
+    def test_position_size_by_hand(self):
+        # up 1% and 3% in turn, so it is above every look-back; then a fall below only the 20-day one
+        closes = [100.0]
+        for i in range(230):
+            closes.append(closes[-1] * (1.03 if i % 2 else 1.01))
+        up = [Candle(i * D, x, x, x, x) for i, x in enumerate(closes)]
+        e = self.engine({"BTC": up})
+        vol = volatility(closes, 30)
+        self.assertAlmostEqual(vol, (30 * 0.01 ** 2 / 29 * 365) ** 0.5)
+        self.assertAlmostEqual(e.targets()["BTC"], 1.0)  # 40 / 19 is above 1, so capped
+        dip = closes + [closes[-22] * 0.99]
+        e = self.engine({"BTC": [Candle(i * D, x, x, x, x) for i, x in enumerate(dip)]})
+        self.assertAlmostEqual(e.targets()["BTC"], 2 / 3 * 0.4 / volatility(dip, 30))
+
+    def test_falling_market_is_all_cash_and_history_is_required(self):
+        down = [Candle(i * D, x, x, x, x) for i, x in enumerate(1000 * 0.99 ** i for i in range(260))]
+        self.assertEqual(self.engine({"BTC": down}).trades, [])
+        self.assertEqual(self.engine({"BTC": daily(200, 1)}).trades, [])
+        self.assertEqual(self.engine({"BTC": down}).account.balance, 2000)
+
+    def test_no_money_appears_or_disappears(self):
+        books = {"BTC": daily(900, 1), "ETH": daily(900, 2)}
+        e = self.engine(books)
+        self.assertGreater(len(e.trades), 100)
+        cash, units, price = 2000.0, {}, {}
+        for t in e.trades:
+            sign = 1 if t["action"] == "BUY" else -1
+            cash -= sign * t["amount"] + t["cost"]
+            units[t["market"]] = units.get(t["market"], 0) + sign * t["amount"] / t["price"]
+            self.assertGreaterEqual(cash, -1e-6)  # never borrows
+            self.assertGreaterEqual(units[t["market"]], -1e-9)  # never sells short
+        end = cash + sum(n * books[m][-1].close for m, n in units.items())
+        self.assertAlmostEqual(end, e.account.balance, 6)
+
+    def test_no_peeking_at_the_future(self):
+        books = {"BTC": daily(700, 1), "ETH": daily(700, 2)}
+        full = self.engine(books)
+        for cut in (333, 500):
+            part = self.engine({m: cs[:cut] for m, cs in books.items()})
+            self.assertEqual(part.trades, [t for t in full.trades if t["time"] <= cut * D])
+            self.assertEqual(part.days, [d for d in full.days if d["time"] <= cut * D])
+
+    def test_drawdown_limit_sells_everything(self):
+        e = self.engine({"BTC": daily(900, 1), "ETH": daily(900, 2)}, max_drawdown_halt_pct=8)
+        self.assertTrue(e.account.halted)
+        self.assertEqual(e.account.units, {})
+        self.assertEqual(e.account.balance, e.account.cash)
+        self.assertLess(e.trades[-1]["time"], e.days[-1]["time"])  # and stayed out
+
+
+class MomentumPaperTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = {**MOM, "max_drawdown_halt_pct": 100, "markets": {k: MOM["markets"][k] for k in ("BTC", "ETH", "GOLD")}}
+        self.book = {i["kraken"]: daily(500, s) for s, i in enumerate(self.cfg["markets"].values())}
+        self.clock, self.late = 0, 0
+
+    def feed(self, symbol, tf, now):
+        now -= self.late if symbol == "ETHUSD" else 0
+        return [c for c in self.book[symbol] if c.time + D <= now]
+
+    def bot(self, folder):
+        return PaperBot(self.cfg, folder, self.feed, lambda: self.clock, 0, lambda line: None)
+
+    def drive(self, restart_every=None, skip=(), late=0):
+        self.clock, self.late = 300 * D + 7 * H, late
+        with tempfile.TemporaryDirectory() as d:
+            bot = self.bot(d)
+            for i in range(150 * 4):
+                if i not in skip:
+                    if restart_every and i % restart_every == 0:
+                        bot = self.bot(d)
+                    bot.step()
+                self.clock += 6 * H
+            bot.step()
+            return (Path(d) / "trades.csv").read_text(), (Path(d) / "balance.csv").read_text()
+
+    def test_restarts_downtime_and_late_prices_change_nothing(self):
+        steady = self.drive()
+        self.assertGreater(steady[0].count("\n"), 30)
+        self.assertEqual(steady[1].count("\n"), 151)  # the title row and one row a day
+        self.assertEqual(steady, self.drive(restart_every=7))
+        self.assertEqual(steady, self.drive(restart_every=50, skip=set(range(100, 160)) | set(range(301, 330))))
+        self.assertEqual(steady, self.drive(late=5 * H))   # one market's daily price arrives hours later
+        self.assertEqual(steady, self.drive(late=5 * H, restart_every=1))
+
+    def test_first_run_waits_for_the_next_daily_close(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.clock = 300 * D + 7 * H
+            bot = self.bot(d)
+            bot.step()
+            self.assertEqual(bot.engine.account.units, {})
+            self.clock = 301 * D - 1
+            bot.step()
+            self.assertFalse((Path(d) / "balance.csv").exists())
+            self.clock = 301 * D + 20
+            bot.step()
+            self.assertEqual((Path(d) / "balance.csv").read_text().count("\n"), 2)
+
+    def test_added_and_removed_markets(self):
+        with tempfile.TemporaryDirectory() as d:
+            full = self.cfg
+            self.cfg = {**full, "markets": {k: full["markets"][k] for k in ("BTC", "ETH")}}
+            self.clock = 300 * D + 20
+            self.bot(d).step()
+            self.clock += D
+            self.bot(d).step()
+            self.cfg = full
+            self.clock += H
+            self.bot(d).step()  # learns GOLD, but trades nothing in the middle of the day
+            self.assertEqual((Path(d) / "balance.csv").read_text().count("\n"), 2)
+            self.cfg = {**full, "markets": {"GOLD": full["markets"]["GOLD"]}}
+            self.clock += D
+            bot = self.bot(d)
+            bot.step()
+            self.assertLessEqual(set(bot.engine.account.units), {"GOLD"})  # the removed ones were sold
+
+
+class CommandTest(unittest.TestCase):
+    def test_resume(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "account.json"
+            f.write_text(json.dumps({"done_until": 0, "account": {
+                "cash": 500.0, "units": {"BTC": 2}, "prices": {"BTC": 100}, "peak": 2000, "halted": True}}))
+            with redirect_stdout(io.StringIO()):
+                commands.resume(MOM, Path(d))
+            a = json.loads(f.read_text())["account"]
+            self.assertEqual((a["halted"], a["peak"], a["cash"]), (False, 700, 500))
+
+    def test_files_from_the_first_version_are_kept_as_icc(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "account.json").write_text("{}")
+            (Path(d) / "candles").mkdir()
+            commands.move_old_state(Path(d))
+            commands.move_old_state(Path(d))
+            self.assertEqual({p.name for p in (Path(d) / "icc").iterdir()}, {"account.json", "candles"})
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["icc"])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,28 @@
-"""Turns a list of closed trades into plain numbers."""
+"""Turns results into plain numbers."""
 from datetime import datetime, timezone
+
+
+def growth(days, start):
+    """For momentum: how the balance moved, next to buying and holding the same markets."""
+    if not days:
+        return "No results yet."
+    out, years = [], (days[-1]["time"] - days[0]["time"]) / 86400 / 365
+    for name, key in (("Momentum    ", "balance"), ("Buy and hold", "buy_and_hold")):
+        values = [d[key] for d in days]
+        peak, drop = start, 0
+        for v in values:
+            peak = max(peak, v)
+            drop = max(drop, 1 - v / peak)
+        yearly = f"   per year {(values[-1] / start) ** (1 / years) - 1:+.1%}" if years >= 1 else ""
+        out.append(f"{name}  {start:,.0f} -> {values[-1]:,.0f} ({values[-1] / start - 1:+.1%}){yearly}   worst drop {drop:.0%}")
+    if years >= 1:
+        ends = {datetime.fromtimestamp(d["time"] - 1, timezone.utc).year: d["balance"] for d in days[1:]}
+        prev, parts = start, []
+        for y, v in ends.items():
+            parts.append(f"{y} {v / prev - 1:+.0%}")
+            prev = v
+        out.append("By year: " + "   ".join(parts))
+    return "\n".join(out)
 
 
 def summary(trades, start):

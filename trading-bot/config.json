@@ -1,17 +1,33 @@
 {
+  "rules": "momentum",
   "starting_balance": 2000,
-  "risk_per_trade_pct": 1.0,
-  "max_open_risk_pct": 3.0,
-  "max_leverage": 2.0,
-  "max_drawdown_halt_pct": 20,
-  "max_cost_share_of_risk_pct": 10,
-  "allow_shorts": true,
-  "swing_bars": 3,
-  "require_trend": true,
-  "chart_pairs": [["1d", "4h"], ["4h", "1h"]],
   "markets": {
     "BTC":  {"kraken": "XBTUSD",  "archive": "BTCUSDT",  "round_trip_cost_pct": 0.10},
     "ETH":  {"kraken": "ETHUSD",  "archive": "ETHUSDT",  "round_trip_cost_pct": 0.10},
+    "XRP":  {"kraken": "XRPUSD",  "archive": "XRPUSDT",  "round_trip_cost_pct": 0.10},
+    "LTC":  {"kraken": "LTCUSD",  "archive": "LTCUSDT",  "round_trip_cost_pct": 0.10},
+    "ADA":  {"kraken": "ADAUSD",  "archive": "ADAUSDT",  "round_trip_cost_pct": 0.10},
     "GOLD": {"kraken": "PAXGUSD", "archive": "PAXGUSDT", "round_trip_cost_pct": 0.10}
+  },
+  "momentum": {
+    "markets": ["BTC", "ETH", "XRP", "LTC", "ADA", "GOLD"],
+    "look_back_days": [20, 60, 120],
+    "volatility_days": 30,
+    "target_volatility_pct": 40,
+    "min_history_days": 200,
+    "min_trade_pct": 1.0,
+    "max_drawdown_halt_pct": 30
+  },
+  "icc": {
+    "markets": ["BTC", "ETH", "GOLD"],
+    "risk_per_trade_pct": 1.0,
+    "max_open_risk_pct": 3.0,
+    "max_leverage": 2.0,
+    "max_drawdown_halt_pct": 20,
+    "max_cost_share_of_risk_pct": 10,
+    "allow_shorts": true,
+    "swing_bars": 3,
+    "require_trend": true,
+    "chart_pairs": [["1d", "4h"], ["4h", "1h"]]
   }
 }
