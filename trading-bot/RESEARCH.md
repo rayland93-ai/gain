@@ -1,6 +1,18 @@
 # Search for rules that beat random
 
-The bot now trades the momentum rule below by default. It skips changes smaller than 1% of the balance, which made almost no difference (+10.4% a year instead of +10.5%).
+The bot now trades the momentum rule below by default.
+
+## Update: Kraken's real fees
+
+The test below assumed 0.10% to get in and out. Since July 2026 a small Kraken account pays 0.40% (patient orders) or 0.80% (instant orders) each way, so 0.80% or 1.60% in and out. January 2022 to December 2026, original markets:
+
+| In and out | Trading every change of 1% or more | Only changes of 4% or more |
+|---|---|---|
+| 0.10% | +10.4% a year | +13.6% a year |
+| 0.80% | +4.0% | +8.9% |
+| 1.60% | -2.8% | +3.8% |
+
+The 4% was chosen on the years before 2022, where it had the best risk-adjusted return of the six sizes tried (1, 2, 3, 4, 6 and 8%) at both Kraken fees. Even so, 2022-2026 had been looked at before, so this is weaker evidence than the first test. At 0.80% it beat 99.8% of random timings on the original markets and 95.8% on the 12 new coins; random timing pays the same fees here.
 
 **Result:** one simple rule narrowly passed a test fixed in advance. It is not ICC. Treat it as the best candidate so far, not as proven.
 

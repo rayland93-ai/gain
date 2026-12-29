@@ -31,7 +31,7 @@ class PaperBot:
         self.done_until = saved.get("done_until")  # every candle closed up to here has been handled
         self.engine = ENGINES[cfg["rules"]](cfg, saved.get("account"), self._log)
         self.charts = self.engine.charts
-        self.last = {}
+        self.last, self.rows = {}, {}
         if self.done_until is not None:
             old = {m: {tf: data.load(self._file(m, tf)) for tf in self.charts} for m in cfg["markets"]}
             for m, by_tf in old.items():
@@ -93,14 +93,20 @@ class PaperBot:
 
     def _save(self):
         for name, rows in self.engine.outputs().items():
+            rows = self.rows.setdefault(name, []) + rows
+            self.rows[name] = rows
             if rows:
                 f = self.dir / name
                 new = not f.exists()
-                with open(f, "a", newline="") as h:
-                    w = csv.DictWriter(h, list(rows[0]))
-                    if new:
-                        w.writeheader()
-                    w.writerows(rows)
+                try:
+                    with open(f, "a", newline="") as h:
+                        w = csv.DictWriter(h, list(rows[0]))
+                        if new:
+                            w.writeheader()
+                        w.writerows(rows)
+                    self.rows[name] = []
+                except PermissionError:  # open in Excel, for example: keep the rows for next time
+                    self.say(f"Could not write to {name}. Is it open in another program?")
         tmp = self.dir / "account.tmp"
         tmp.write_text(json.dumps({"done_until": self.done_until, "account": self.engine.account.to_dict()}, indent=1))
         os.replace(tmp, self.dir / "account.json")

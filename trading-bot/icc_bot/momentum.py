@@ -21,6 +21,17 @@ def volatility(closes, days):
     return (sum((x - mean) ** 2 for x in r) / (days - 1) * 365) ** 0.5
 
 
+def plan(wallet, target, min_trade_pct):
+    """The changes that bring the holdings to the target shares, as (money, market). Sells come first."""
+    total, moves = wallet.balance, []
+    for m in sorted(set(wallet.units) | set(target)):
+        have = wallet.units.get(m, 0) * wallet.prices[m]
+        want = target.get(m, 0) * total
+        if want == 0 and have > 0 or abs(want - have) >= total * min_trade_pct / 100 and want != have:
+            moves.append((want - have, m))
+    return sorted(moves)
+
+
 class Wallet:
     """Pretend cash and holdings."""
 
@@ -40,6 +51,19 @@ class Wallet:
     @property
     def balance(self):
         return self.cash + sum(n * self.prices[m] for m, n in self.units.items())
+
+    def hit_limit(self, drop_pct):
+        """True once, when the balance has fallen this far from its peak."""
+        self.peak = max(self.peak, self.balance)
+        if self.halted or self.balance > self.peak * (1 - drop_pct / 100):
+            return False
+        self.halted = True
+        return True
+
+    def hold_value(self, start):
+        """The starting balance split equally on day one and left alone."""
+        h = {m: p for m, p in (self.hold_from or {}).items() if m in self.prices}
+        return start * sum(self.prices[m] / p for m, p in h.items()) / len(h) if h else start
 
 
 class MomentumEngine:
@@ -80,9 +104,7 @@ class MomentumEngine:
             return
         if w.hold_from is None:
             w.hold_from = {m: w.prices[m] for m in target}
-        w.peak = max(w.peak, w.balance)
-        if not w.halted and w.balance <= w.peak * (1 - self.cfg["max_drawdown_halt_pct"] / 100):
-            w.halted = True
+        if w.hit_limit(self.cfg["max_drawdown_halt_pct"]):
             self.log(t, "HALTED: the drawdown limit was reached. Selling everything. No new trades.")
         if w.halted:
             target = {}
@@ -93,14 +115,8 @@ class MomentumEngine:
                     + ("" if done else ". No trades today"))
 
     def _rebalance(self, t, target):
-        w, total = self.account, self.account.balance
-        moves = []
-        for m in sorted(set(w.units) | set(target)):
-            have = w.units.get(m, 0) * w.prices[m]
-            want = target.get(m, 0) * total
-            if want == 0 and have > 0 or abs(want - have) >= total * self.cfg["min_trade_pct"] / 100 and want != have:
-                moves.append((want - have, m))
-        for change, m in sorted(moves):  # sells first, so there is cash for the buys
+        w = self.account
+        for change, m in plan(w, target, self.cfg["min_trade_pct"]):
             fee = self.cfg["costs"].get(m, 0.1) / 200  # half the round trip on each side
             if change > 0:
                 change = min(change, w.cash / (1 + fee))
@@ -117,12 +133,7 @@ class MomentumEngine:
             self.log(t, f"{m}: {row['action']} {row['amount']:,.2f} at {row['price']:,.6g}. Now holding {row['holding']:,.2f}")
 
     def hold_value(self):
-        """The starting balance split equally on day one and left alone."""
-        h = self.account.hold_from
-        h = {m: p for m, p in (h or {}).items() if m in self.account.prices}
-        if not h:
-            return self.cfg["starting_balance"]
-        return self.cfg["starting_balance"] * sum(self.account.prices[m] / p for m, p in h.items()) / len(h)
+        return self.account.hold_value(self.cfg["starting_balance"])
 
     def outputs(self):
         """New rows for the CSV files, handed over once."""

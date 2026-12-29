@@ -11,4 +11,4 @@ def load(rules=None, path=FILE):
     own = raw[rules]
     markets = {m: raw["markets"][m] for m in own["markets"]}
     return {**own, "rules": rules, "starting_balance": raw["starting_balance"], "markets": markets,
-            "costs": {m: i["round_trip_cost_pct"] for m, i in raw["markets"].items()}}
+            "costs": {m: own.get("round_trip_cost_pct", i["round_trip_cost_pct"]) for m, i in raw["markets"].items()}}
